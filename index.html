@@ -32,19 +32,33 @@
   var path='/stab';
   var m=/[?&]p=(\/[A-Za-z0-9_\-\/]*)/.exec(q);   // opciono: ?p=/ za terensku stranicu
   if(m){path=m[1]; q=q.replace(/([?&])p=[^&]*&?/,'$1').replace(/[?&]$/,'');}
-  var n=0;
+  var n=0, t0=Date.now();
+  function ziv(u){   // /ping ima CORS: ziv server se cita, mrtav tunel (Cloudflare greska) baca gresku
+    var ac=new AbortController(), tm=setTimeout(function(){ac.abort();},6000);
+    return fetch(u+'/ping?t='+Date.now(),{cache:'no-store',signal:ac.signal})
+      .then(function(r){clearTimeout(tm); return r.ok;})
+      .catch(function(){clearTimeout(tm); return false;});
+  }
+  function idi(u){
+    var cilj=u+path+q;
+    ak.innerHTML='<a href="'+cilj.replace(/"/g,'')+'">Otvori ručno</a>';
+    location.replace(cilj);
+  }
   function pokusaj(){
     n++;
     fetch(LINK+'?t='+Date.now(),{cache:'no-store'})
       .then(function(r){return r.json();})
       .then(function(j){
-        var u=j&&j.url; 
+        var u=j&&j.url;
         if(typeof u!=='string'||u.indexOf('https://')!==0) throw new Error('nema linka');
         u=u.replace(/\/+$/,'');
-        var cilj=u+path+q;
-        st.textContent='Server pronađen, prebacujem…';
-        ak.innerHTML='<a href="'+cilj.replace(/"/g,'')+'">Otvori ručno</a>';
-        location.replace(cilj);
+        return ziv(u).then(function(ok){
+          if(ok){ st.textContent='Server pronađen, prebacujem…'; idi(u); return; }
+          if(Date.now()-t0>45000){   // zastita: stariji server bez /ping ne sme da zakoci ulaz
+            st.textContent='Ne mogu da potvrdim da server radi, pokušavam ipak…'; idi(u); return; }
+          st.textContent='Server se trenutno ne javlja. Čekam novi link… (pokušaj '+n+')';
+          setTimeout(pokusaj,5000);
+        });
       })
       .catch(function(){
         st.textContent='Server se trenutno ne javlja. Pokušavam ponovo… (pokušaj '+n+')';
