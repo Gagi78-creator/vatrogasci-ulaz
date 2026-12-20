@@ -31,11 +31,12 @@
   <button id="go" type="button">POŠALJI MOJU LOKACIJU</button>
   <div id="stat" role="status" aria-live="polite"></div>
   <ul id="saveti">
-    <li>Ne zatvarajte ovu stranicu i ostavite ekran uključen.</li>
+    <li>Ostanite gde ste ako je bezbedno. Spasioci dolaze prema vašoj lokaciji.</li>
+    <li>Kad dobijete poruku da je lokacija poslata, možete zaključati telefon da sačuvate bateriju.</li>
     <li>Ako možete, izađite na otvoreno da GPS bolje radi.</li>
     <li>Ako stranica ne radi, pozovite <b>112</b>.</li>
   </ul>
-  <p class="mali">Vašu lokaciju vidi samo ekipa koja vas traži. Šalje se dok je ova stranica otvorena, a prestaje čim vas pronađu ili ekipa ugasi pretragu.</p>
+  <p class="mali">Vašu lokaciju vidi samo ekipa koja vas traži. Šalje se dok je ekran upaljen i stranica otvorena, a prestaje čim vas pronađu ili ekipa ugasi pretragu.</p>
   <p class="foot">© 2026 Dragan Živanović (Gagi) · DSG Dron Systems Gagi</p>
 </main>
 <script>
@@ -45,7 +46,7 @@
   var m = /[?&]c=([A-Za-z0-9_-]+)/.exec(location.search);
   var code = m ? m[1] : '';
   var base = null, watchId = null, fix = null, running = false, finished = false;
-  var fails = 0, timer = null, wl = null, bat = null;
+  var fails = 0, timer = null, bat = null, lastSend = 0, lastAcc = null;
 
   function $(i) { return document.getElementById(i); }
   function show(t, cls) { var s = $('stat'); s.textContent = t; s.className = cls || ''; }
@@ -63,14 +64,6 @@
       });
   }
 
-  function getWake() {
-    try {
-      if (navigator.wakeLock && navigator.wakeLock.request) {
-        navigator.wakeLock.request('screen').then(function (l) { wl = l; }, function () {});
-      }
-    } catch (e) {}
-  }
-
   function getBat() {
     try {
       if (navigator.getBattery) {
@@ -85,7 +78,6 @@
   function stopAll() {
     if (timer) { clearInterval(timer); timer = null; }
     if (watchId !== null && navigator.geolocation) { try { navigator.geolocation.clearWatch(watchId); } catch (e) {} watchId = null; }
-    try { if (wl && wl.release) { wl.release(); } } catch (e) {}
     running = false;
   }
 
@@ -101,13 +93,14 @@
 
   function netFail() {
     fails++;
-    show('Nema veze sa serverom, pokušavam ponovo… Ne zatvarajte stranicu i ostavite ekran uključen.', 'warn');
+    show('Nema veze sa serverom, pokušavam ponovo… Ako možete, pomerite se tamo gde telefon ima signal.', 'warn');
     if (fails >= 2) { resolveBase().catch(function () {}); }
   }
 
   function send() {
     if (finished || !fix) { return; }
     if (!base) { resolveBase().then(send, netFail); return; }
+    lastSend = Date.now(); lastAcc = fix.acc;
     var ctl = ('AbortController' in window) ? new AbortController() : null;
     var to = setTimeout(function () { if (ctl) { ctl.abort(); } }, TIMEOUT_MS);
     var opts = { method: 'POST', cache: 'no-store', body: JSON.stringify({ c: code, lat: fix.lat, lon: fix.lon, acc: fix.acc, bat: bat }) };
@@ -122,7 +115,7 @@
         }
         if (x.j && x.j.ok) {
           fails = 0;
-          show('Lokacija se šalje ✔ (tačnost oko ' + Math.round(fix.acc) + ' m). Ne zatvarajte stranicu i ostavite ekran uključen.', 'ok');
+          show('Lokacija poslata ✔ (tačnost oko ' + Math.round(fix.acc) + ' m). Ostanite gde ste ako je bezbedno. Možete zaključati telefon da sačuvate bateriju.', 'ok');
           return;
         }
         netFail();
@@ -133,7 +126,7 @@
   function tick() {
     if (finished || !fix) { return; }
     if (Date.now() - fix.t > FIX_MAX_AGE) {
-      show('Čekam novi GPS signal… ostavite ekran uključen i, ako možete, izađite na otvoreno.', 'warn');
+      show('Čekam novi GPS signal… ako možete, izađite na otvoreno.', 'warn');
       return;
     }
     send();
@@ -142,7 +135,6 @@
   function begin() {
     $('go').textContent = 'LOKACIJA SE ŠALJE';
     show('Lokacija pronađena. Šaljem…', 'ok');
-    getWake();
     getBat();
     tick();
     timer = setInterval(tick, SEND_MS);
@@ -151,6 +143,7 @@
   function onPos(p) {
     fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0, t: Date.now() };
     if (!running && !finished) { running = true; begin(); }
+    else if (running && !finished && lastAcc !== null && Date.now() - lastSend > 3000 && (lastAcc - fix.acc > 20 || fix.acc < lastAcc / 2)) { send(); }
   }
 
   function onGeoErr(e) {
@@ -177,8 +170,19 @@
     watchId = navigator.geolocation.watchPosition(onPos, onGeoErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
   };
 
+  function beacon() {
+    try {
+      if (finished || !running || !fix || !base || Date.now() - fix.t > 120000) { return; }
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(base + '/api/lok/ping', new Blob([JSON.stringify({ c: code, lat: fix.lat, lon: fix.lon, acc: fix.acc, bat: bat })], { type: 'text/plain' }));
+      }
+    } catch (e) {}
+  }
+  window.addEventListener('pagehide', beacon);
+
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && running && !finished) { getWake(); tick(); }
+    if (document.hidden) { beacon(); }
+    if (!document.hidden && running && !finished) { tick(); }
   });
 
   if (!code) {
