@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Pošaljite svoju lokaciju</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#0f1722;color:#f2f5f9;line-height:1.45}
+  main{max-width:520px;margin:0 auto;padding:22px 18px 30px}
+  h1{font-size:26px;margin:6px 0 10px}
+  p{font-size:18px;margin:10px 0}
+  #go{display:block;width:100%;padding:22px 12px;margin:20px 0 14px;font-size:22px;font-weight:700;color:#fff;background:#d6401f;border:0;border-radius:14px;cursor:pointer}
+  #go:disabled{background:#6b3a2e;cursor:default}
+  #stat{min-height:58px;padding:12px 14px;border-radius:12px;font-size:18px;background:#18243a;display:none}
+  #stat.ok{display:block;background:#12391f;color:#b9f3c9}
+  #stat.warn{display:block;background:#3d3112;color:#ffe29a}
+  #stat.err{display:block;background:#47181a;color:#ffc2c0}
+  ul{padding-left:20px;margin:16px 0;font-size:17px}
+  li{margin:6px 0}
+  .mali{font-size:14px;color:#9fb0c3}
+  .foot{margin-top:26px;font-size:12px;color:#6f8096}
+  .vazno{display:block;width:100%;padding:18px 12px;margin:14px 0;font-size:20px;font-weight:700;text-align:center;text-decoration:none;color:#111;background:#ffc93c;border-radius:14px}
+  #zovi{background:#24344f;color:#fff}
+  #kako{margin:14px 0;padding:4px 14px;border-radius:12px;background:#18243a;font-size:18px}
+  #kako ol{padding-left:22px;margin:8px 0}
+  .skriveno{display:none !important}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="naslov">Spasilačke ekipe vas traže</h1>
+  <p id="uvod">Pritisnite dugme ispod i dozvolite pristup lokaciji kad vas telefon pita. Tako vidimo gde ste i dolazimo do vas.</p>
+  <button id="go" type="button">POŠALJI MOJU LOKACIJU</button>
+  <div id="stat" role="status" aria-live="polite"></div>
+  <div id="kako" class="skriveno"></div>
+  <a id="smsd" class="vazno skriveno" href="#">✉ POŠALJI LOKACIJU SMS-om</a>
+  <a id="zovi" class="vazno" href="tel:112">📞 POZOVI 112</a>
+  <ul id="saveti">
+    <li>Ostanite gde ste ako je bezbedno. Spasioci dolaze prema vašoj lokaciji.</li>
+    <li>Kad dobijete poruku da je lokacija poslata, možete zaključati telefon da sačuvate bateriju.</li>
+    <li>Ako možete, izađite na otvoreno da GPS bolje radi.</li>
+    <li>Ako stranica ne radi, pozovite <b>112</b>.</li>
+  </ul>
+  <p class="mali">Vašu lokaciju vidi samo ekipa koja vas traži. Šalje se dok je ekran upaljen i stranica otvorena, a prestaje čim vas pronađu ili ekipa ugasi pretragu.</p>
+  <p class="foot">© 2026 Dragan Živanović (Gagi) · DSG Dron Systems Gagi</p>
+</main>
+<script>
+(function () {
+  var FB = 'https://vatrogasci-link-default-rtdb.europe-west1.firebasedatabase.app/link.json';
+  var SEND_MS = 10000, FIX_MAX_AGE = 60000, TIMEOUT_MS = 8000;
+  var m = /[?&]c=([A-Za-z0-9_-]+)/.exec(location.search);
+  var code = m ? m[1] : '';
+  var base = null, watchId = null, fix = null, running = false, finished = false;
+  var fails = 0, timer = null, bat = null, lastSend = 0, lastAcc = null;
+
+  // broj spasilaca stize samo u linku (posle #), nije upisan u ovu stranicu
+  var tm = /^#\+?([0-9]{8,15})$/.exec(location.hash || '');
+  var tel = tm ? '+' + tm[1] : '';
+  var ua = navigator.userAgent || '';
+  var IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  var SMS_POSLE_MS = 20000, lastOk = 0;
+
+  function vidi(i, da) { var c = $(i).classList; if (da) { c.remove('skriveno'); } else { c.add('skriveno'); } }
+
+  // tacna uputstva za telefon: 'dozvola' = odbijeno za stranicu, 'gps' = iskljucena lokacija telefona
+  function uputstvo(vrsta) {
+    var k;
+    if (IOS) {
+      k = ['Otvorite <b>Podešavanja</b> (Settings)', '<b>Privatnost i bezbednost</b> → <b>Usluge lokacije</b> (Location Services) i <b>uključite</b> ih', 'Niže na istoj strani: <b>Safari</b> → <b>Dok se koristi</b>'];
+    } else if (vrsta === 'dozvola') {
+      k = ['Prevucite prstom sa vrha ekrana nadole i uključite <b>Lokacija</b>', 'Vratite se ovde i dodirnite ikonicu <b>levo od adrese</b> stranice, na vrhu', '<b>Dozvole</b> → <b>Lokacija</b> → <b>Dozvoli</b>'];
+    } else {
+      k = ['Prevucite prstom sa vrha ekrana nadole', 'Dodirnite <b>Lokacija</b> da se uključi'];
+    }
+    k.push('Vratite se na ovu stranicu' + (vrsta === 'dozvola' || IOS ? ', osvežite je i pritisnite crveno dugme' : ' i sačekajte'));
+    $('kako').innerHTML = '<b>Uradite ovo:</b><ol><li>' + k.join('</li><li>') + '</li></ol>';
+    vidi('kako', true);
+  }
+
+  function smsPonudi() {
+    if (!fix || !tel || finished) { return; }
+    var la = fix.lat.toFixed(6), lo = fix.lon.toFixed(6);
+    var tekst = 'MOJA LOKACIJA: ' + la + ', ' + lo + ' (tacnost ' + Math.round(fix.acc) + ' m, ' + new Date(fix.t).toTimeString().slice(0, 5) + (bat !== null ? ', baterija ' + bat + '%' : '') + ') https://maps.google.com/?q=' + la + ',' + lo;
+    $('smsd').href = 'sms:' + tel + '?&body=' + encodeURIComponent(tekst);
+    vidi('smsd', true);
+  }
+
+  function $(i) { return document.getElementById(i); }
+  function show(t, cls) { var s = $('stat'); s.textContent = t; s.className = cls || ''; }
+
+  function resolveBase() {
+    return fetch(FB + '?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var u = j && j.url;
+        if (typeof u === 'string' && /^https:\/\/[^\s\/]+/.test(u)) {
+          base = u.replace(/\/+$/, '');
+          return base;
+        }
+        throw new Error('nema adrese');
+      });
+  }
+
+  function getBat() {
+    try {
+      if (navigator.getBattery) {
+        navigator.getBattery().then(function (b) {
+          bat = Math.round(b.level * 100);
+          b.addEventListener('levelchange', function () { bat = Math.round(b.level * 100); });
+        }, function () {});
+      }
+    } catch (e) {}
+  }
+
+  function stopAll() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (watchId !== null && navigator.geolocation) { try { navigator.geolocation.clearWatch(watchId); } catch (e) {} watchId = null; }
+    running = false;
+  }
+
+  function done(msg) {
+    finished = true;
+    stopAll();
+    $('go').className = 'skriveno';
+    $('saveti').className = 'skriveno';
+    vidi('kako', false); vidi('smsd', false); vidi('zovi', false);
+    $('naslov').textContent = 'Hvala';
+    $('uvod').textContent = '';
+    show(msg, 'ok');
+  }
+
+  function netFail() {
+    fails++;
+    var bezNeta = navigator.onLine === false;
+    show((bezNeta ? 'Telefon nema internet. Uključite MOBILNE PODATKE.' : 'Nema veze sa serverom, pokušavam ponovo…') + (tel && fix ? ' Ne čekajte: pritisnite žuto dugme i pošaljite lokaciju SMS-om.' : ' Ako možete, pomerite se tamo gde telefon ima signal.'), 'warn');
+    smsPonudi();
+    if (fails >= 2) { resolveBase().catch(function () {}); }
+  }
+
+  function send() {
+    if (finished || !fix) { return; }
+    if (!base) { resolveBase().then(send, netFail); return; }
+    lastSend = Date.now(); lastAcc = fix.acc;
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var to = setTimeout(function () { if (ctl) { ctl.abort(); } }, TIMEOUT_MS);
+    var opts = { method: 'POST', cache: 'no-store', body: JSON.stringify({ c: code, lat: fix.lat, lon: fix.lon, acc: fix.acc, bat: bat }) };
+    if (ctl) { opts.signal = ctl.signal; }
+    fetch(base + '/api/lok/ping', opts)
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { s: r.status, j: j }; }); })
+      .then(function (x) {
+        clearTimeout(to);
+        if (x.j && x.j.closed) {
+          done(x.s === 404 ? 'Ovaj link više ne važi.' : 'Pretraga je završena. Možete zatvoriti stranicu.');
+          return;
+        }
+        if (x.j && x.j.ok) {
+          fails = 0; lastOk = Date.now(); vidi('smsd', false);
+          show('Lokacija poslata ✔ (tačnost oko ' + Math.round(fix.acc) + ' m). Ostanite gde ste ako je bezbedno. Možete zaključati telefon da sačuvate bateriju.', 'ok');
+          return;
+        }
+        netFail();
+      })
+      .catch(function () { clearTimeout(to); netFail(); });
+  }
+
+  function tick() {
+    if (finished || !fix) { return; }
+    if (Date.now() - lastOk > SMS_POSLE_MS) {   // veza visi: ne cekati gresku
+      smsPonudi();
+      if (tel) { show('Slanje preko interneta ne prolazi. Pritisnite žuto dugme i pošaljite lokaciju SMS-om.', 'warn'); }
+    }
+    if (Date.now() - fix.t > FIX_MAX_AGE) {
+      show('Čekam novi GPS signal… ako možete, izađite na otvoreno.', 'warn');
+      return;
+    }
+    send();
+  }
+
+  function begin() {
+    $('go').textContent = 'LOKACIJA SE ŠALJE';
+    lastOk = Date.now(); vidi('kako', false);
+    show('Lokacija pronađena. Šaljem…', 'ok');
+    getBat();
+    tick();
+    timer = setInterval(tick, SEND_MS);
+  }
+
+  function onPos(p) {
+    fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0, t: Date.now() };
+    if (!running && !finished) { running = true; begin(); }
+    else if (running && !finished && lastAcc !== null && Date.now() - lastSend > 3000 && (lastAcc - fix.acc > 20 || fix.acc < lastAcc / 2)) { send(); }
+  }
+
+  function onGeoErr(e) {
+    if (e && e.code === 1) {
+      stopAll();
+      $('go').disabled = false;
+      show('Lokacija nije dozvoljena, pa ne vidimo gde ste.', 'err');
+      uputstvo('dozvola');
+    } else if (e && e.code === 2) {
+      if (fix) { return; }
+      show('Telefon još ne može da odredi položaj. Proverite da li je lokacija uključena i, ako možete, izađite na otvoreno.', 'warn');
+      uputstvo('gps');
+    } else if (!fix) {
+      show('Čekam GPS signal… dozvolite lokaciju ako telefon pita. Ako možete, izađite na otvoreno.', 'warn');
+      uputstvo('gps');
+    }
+  }
+
+  $('go').onclick = function () {
+    if (running || finished) { return; }
+    if (!navigator.geolocation) {
+      show('Ovaj browser ne podržava lokaciju. Pozovite 112.', 'err');
+      return;
+    }
+    $('go').disabled = true;
+    vidi('kako', false);
+    show('Tražim vašu lokaciju… dozvolite pristup kad vas telefon pita.', 'warn');
+    resolveBase().catch(function () {});
+    watchId = navigator.geolocation.watchPosition(onPos, onGeoErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  };
+
+  function beacon() {
+    try {
+      if (finished || !running || !fix || !base || Date.now() - fix.t > 120000) { return; }
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(base + '/api/lok/ping', new Blob([JSON.stringify({ c: code, lat: fix.lat, lon: fix.lon, acc: fix.acc, bat: bat })], { type: 'text/plain' }));
+      }
+    } catch (e) {}
+  }
+  window.addEventListener('pagehide', beacon);
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { beacon(); }
+    if (!document.hidden && running && !finished) { tick(); }
+  });
+
+  if (!code) {
+    $('go').className = 'skriveno';
+    $('uvod').textContent = '';
+    show('Link nije ispravan. Zatražite od spasilaca novi link ili pozovite 112.', 'err');
+  } else {
+    resolveBase().catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>
