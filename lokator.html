@@ -4,9 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="dark">
 <title>Pošaljite svoju lokaciju</title>
 <style>
+  :root{color-scheme:dark}
   *{box-sizing:border-box}
+  /* treperi jednom u sekundi; tekst je uvek citljiv */
+  @keyframes treperi{0%,100%{background-color:#e60000;box-shadow:0 0 0 4px #fff}50%{background-color:#6e0000;box-shadow:0 0 0 1px #ff8080}}
+  #smsd{color:#fff !important;background-color:#e60000;padding:26px 12px;font-size:22px;animation:treperi 1s ease-in-out infinite}
   body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#0f1722;color:#f2f5f9;line-height:1.45}
   main{max-width:520px;margin:0 auto;padding:22px 18px 30px}
   h1{font-size:26px;margin:6px 0 10px}
@@ -35,7 +40,7 @@
   <button id="go" type="button">POŠALJI MOJU LOKACIJU</button>
   <div id="stat" role="status" aria-live="polite"></div>
   <div id="kako" class="skriveno"></div>
-  <a id="smsd" class="vazno skriveno" href="#">✉ POŠALJI LOKACIJU SMS-om</a>
+  <a id="smsd" class="vazno skriveno" href="#">✉ POŠALJI SMS SA LOKACIJOM</a>
   <a id="zovi" class="vazno" href="tel:112">📞 POZOVI 112</a>
   <ul id="saveti">
     <li>Ostanite gde ste ako je bezbedno. Spasioci dolaze prema vašoj lokaciji.</li>
@@ -84,7 +89,7 @@
     var la = fix.lat.toFixed(6), lo = fix.lon.toFixed(6);
     var tekst = 'MOJA LOKACIJA: ' + la + ', ' + lo + ' (tacnost ' + Math.round(fix.acc) + ' m, ' + new Date(fix.t).toTimeString().slice(0, 5) + (bat !== null ? ', baterija ' + bat + '%' : '') + ') https://maps.google.com/?q=' + la + ',' + lo;
     $('smsd').href = 'sms:' + tel + '?&body=' + encodeURIComponent(tekst);
-    vidi('smsd', true);
+    vidi('smsd', true); vidi('go', false);
   }
 
   function $(i) { return document.getElementById(i); }
@@ -134,7 +139,7 @@
   function netFail() {
     fails++;
     var bezNeta = navigator.onLine === false;
-    show((bezNeta ? 'Telefon nema internet. Uključite MOBILNE PODATKE.' : 'Nema veze sa serverom, pokušavam ponovo…') + (tel && fix ? ' Ne čekajte: pritisnite žuto dugme i pošaljite lokaciju SMS-om.' : ' Ako možete, pomerite se tamo gde telefon ima signal.'), 'warn');
+    show((bezNeta ? 'Telefon nema internet. Uključite MOBILNE PODATKE.' : 'Nema veze sa serverom, pokušavam ponovo…') + (tel && fix ? ' Ne čekajte: pritisnite dugme koje treperi i pošaljite lokaciju SMS-om.' : ' Ako možete, pomerite se tamo gde telefon ima signal.'), 'warn');
     smsPonudi();
     if (fails >= 2) { resolveBase().catch(function () {}); }
   }
@@ -156,7 +161,7 @@
           return;
         }
         if (x.j && x.j.ok) {
-          fails = 0; lastOk = Date.now(); vidi('smsd', false);
+          fails = 0; lastOk = Date.now(); vidi('smsd', false); vidi('go', true);
           show('Lokacija poslata ✔ (tačnost oko ' + Math.round(fix.acc) + ' m). Ostanite gde ste ako je bezbedno. Možete zaključati telefon da sačuvate bateriju.', 'ok');
           return;
         }
@@ -169,7 +174,7 @@
     if (finished || !fix) { return; }
     if (Date.now() - lastOk > SMS_POSLE_MS) {   // veza visi: ne cekati gresku
       smsPonudi();
-      if (tel) { show('Slanje preko interneta ne prolazi. Pritisnite žuto dugme i pošaljite lokaciju SMS-om.', 'warn'); }
+      if (tel) { show('Slanje preko interneta ne prolazi. Pritisnite dugme koje treperi i pošaljite lokaciju SMS-om.', 'warn'); }
     }
     if (Date.now() - fix.t > FIX_MAX_AGE) {
       show('Čekam novi GPS signal… ako možete, izađite na otvoreno.', 'warn');
