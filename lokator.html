@@ -187,7 +187,6 @@
     $('go').textContent = 'LOKACIJA SE ŠALJE';
     lastOk = Date.now(); vidi('kako', false);
     show('Lokacija pronađena. Šaljem…', 'ok');
-    getBat();
     tick();
     timer = setInterval(tick, SEND_MS);
   }
@@ -242,6 +241,7 @@
     if (!document.hidden && running && !finished) { tick(); }
   });
 
+  getBat();   // odmah pri otvaranju, da prva poruka vec ima bateriju
   if (!code) {
     $('go').className = 'skriveno';
     $('uvod').textContent = '';
